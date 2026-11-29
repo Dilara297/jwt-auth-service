@@ -1,0 +1,98 @@
+import pytest
+from django.urls import reverse
+from rest_framework.test import APIClient
+from rest_framework import status
+from django.contrib.auth import get_user_model
+
+User = get_user_model()
+
+# Fixture: Her testten önce bize temiz bir API istemcisi verir
+@pytest.fixture
+def api_client():
+    return APIClient()
+
+# Fixture: Testlerde kullanacağımız standart bir kullanıcı oluşturur
+@pytest.fixture
+def create_user(db):
+    def make_user(**kwargs):
+        kwargs.setdefault('username', 'testuser')
+        kwargs.setdefault('email', 'test@example.com')
+        kwargs.setdefault('password', 'StrongPass123!')
+        kwargs.setdefault('role', 'USER')
+        return User.objects.create_user(**kwargs)
+    return make_user
+
+
+@pytest.mark.django_db
+def test_user_registration_hashes_password(api_client):
+    """Kayıt olan kullanıcının şifresi düz metin olarak saklanmamalı (hash'lenmeli)."""
+    url = reverse('auth_register')
+    payload = {
+        'username': 'dilara',
+        'email': 'dilara@example.com',
+        'password': 'SecurePassword123',
+        'role': 'EDITOR'
+    }
+    response = api_client.post(url, payload, format='json')
+    
+    assert response.status_code == status.HTTP_201_CREATED
+    user = User.objects.get(email='dilara@example.com')
+    assert user.password != 'SecurePassword123'  # Şifre hash'lenmiş olmalı
+    assert user.check_password('SecurePassword123') is True
+
+
+@pytest.mark.django_db
+def test_login_and_jwt_token_generation(api_client, create_user):
+    """Doğru bilgilerle giriş yapıldığında access ve refresh token dönmeli."""
+    create_user(email='login@example.com', password='MySecretPassword1')
+    url = reverse('token_obtain_pair')
+    
+    response = api_client.post(url, {
+        'email': 'login@example.com',
+        'password': 'MySecretPassword1'
+    }, format='json')
+    
+    assert response.status_code == status.HTTP_200_OK
+    assert 'access' in response.data
+    assert 'refresh' in response.data
+
+
+@pytest.mark.django_db
+def test_rbac_permissions_for_roles(api_client, create_user):
+    """Standart USER admin alanına girememeli (403), ADMIN girebilmeli (200)."""
+    normal_user = create_user(username='user1', email='user@example.com', role='USER')
+    admin_user = create_user(username='admin1', email='admin@example.com', role='ADMIN')
+    admin_url = reverse('admin_area')
+
+    # 1. Standart kullanıcı ile dene -> 403 Forbidden bekleriz
+    api_client.force_authenticate(user=normal_user)
+    res_user = api_client.get(admin_url)
+    assert res_user.status_code == status.HTTP_403_FORBIDDEN
+
+    # 2. Admin kullanıcı ile dene -> 200 OK bekleriz
+    api_client.force_authenticate(user=admin_user)
+    res_admin = api_client.get(admin_url)
+    assert res_admin.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+def test_logout_blacklists_refresh_token(api_client, create_user):
+    """Logout sonrası aynı refresh token ile yeni access token alınamamalı."""
+    create_user(email='logout@example.com', password='Password123!')
+    
+    # Önce giriş yap ve token'ları al
+    login_res = api_client.post(reverse('token_obtain_pair'), {
+        'email': 'logout@example.com',
+        'password': 'Password123!'
+    }, format='json')
+    access_token = login_res.data['access']
+    refresh_token = login_res.data['refresh']
+
+    # Logout isteği at (Header'a access token koyarak)
+    api_client.credentials(HTTP_AUTHORIZATION=f'Bearer {access_token}')
+    logout_res = api_client.post(reverse('auth_logout'), {'refresh': refresh_token}, format='json')
+    assert logout_res.status_code == status.HTTP_205_RESET_CONTENT
+
+    # Kara listeye alınan refresh token ile tekrar yeni token almayı dene -> 401 Unauthorized bekleriz
+    refresh_res = api_client.post(reverse('token_refresh'), {'refresh': refresh_token}, format='json')
+    assert refresh_res.status_code == status.HTTP_401_UNAUTHORIZED
