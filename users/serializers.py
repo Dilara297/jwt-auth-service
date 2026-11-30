@@ -1,15 +1,22 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
 from rest_framework_simplejwt.tokens import RefreshToken
 
 User = get_user_model()
 
 class RegisterSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, min_length=8)
+    password = serializers.CharField(
+        write_only=True, 
+        min_length=8,
+        required=True,
+        validators=[validate_password]
+        )
 
     class Meta:
         model = User
         fields = ('id', 'username', 'email', 'password', 'role')
+        read_only_fields = ['role']
 
     def create(self, validated_data):
         # ÖNEMLİ: User.objects.create() kullanırsak şifreyi düz metin kaydeder (güvenlik açığı).
@@ -18,7 +25,6 @@ class RegisterSerializer(serializers.ModelSerializer):
             username=validated_data['username'],
             email=validated_data['email'],
             password=validated_data['password'],
-            role=validated_data.get('role', User.Role.USER)
         )
         return user
 

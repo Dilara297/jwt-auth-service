@@ -25,21 +25,37 @@ def create_user(db):
 
 @pytest.mark.django_db
 def test_user_registration_hashes_password(api_client):
-    """Kayıt olan kullanıcının şifresi düz metin olarak saklanmamalı (hash'lenmeli)."""
+    """Kayıt olan kullanıcının şifresi hash'lenmeli ve varsayılan rolü USER olmalı."""
     url = reverse('auth_register')
     payload = {
         'username': 'dilara',
         'email': 'dilara@example.com',
-        'password': 'SecurePassword123',
-        'role': 'EDITOR'
+        'password': 'SecurePassword123!'
     }
     response = api_client.post(url, payload, format='json')
     
     assert response.status_code == status.HTTP_201_CREATED
     user = User.objects.get(email='dilara@example.com')
-    assert user.password != 'SecurePassword123'  # Şifre hash'lenmiş olmalı
-    assert user.check_password('SecurePassword123') is True
+    assert user.password != 'SecurePassword123!'
+    assert user.check_password('SecurePassword123!') is True
+    assert user.role == 'USER'
 
+
+@pytest.mark.django_db
+def test_privilege_escalation_on_registration_blocked(api_client):
+    """Kayıt isteğinde role='ADMIN' gönderilse bile kullanıcı rolü USER kalmalı."""
+    url = reverse('auth_register')
+    payload = {
+        'username': 'hacker',
+        'email': 'hacker@example.com',
+        'password': 'StrongPassword123!',
+        'role': 'ADMIN'
+    }
+    response = api_client.post(url, payload, format='json')
+    
+    assert response.status_code == status.HTTP_201_CREATED
+    user = User.objects.get(email='hacker@example.com')
+    assert user.role == 'USER'
 
 @pytest.mark.django_db
 def test_login_and_jwt_token_generation(api_client, create_user):

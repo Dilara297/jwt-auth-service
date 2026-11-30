@@ -25,5 +25,8 @@ jobs:
         pip install -r requirements.txt
 
     - name: Pytest Entegrasyon Testlerini Çalıştır
+      env:
+        SECRET_KEY: 'github-actions-dummy-test-key'
+        DEBUG: 'True'
       run: |
         pytest -v
