@@ -17,11 +17,12 @@ class LogoutView(APIView):
 
     def post(self, request):
         serializer = LogoutSerializer(data=request.data)
-        if serializer.is_valid():
-            serializer.save()
-            return Response({"detail": "Başarıyla çıkış yapıldı, token kara listeye alındı."}, status=status.HTTP_205_RESET_CONTENT)
-        return Response({"detail": "Geçersiz veya süresi dolmuş token."}, status=status.HTTP_400_BAD_REQUEST)
-
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(
+            {"detail": "Başarıyla çıkış yapıldı, token kara listeye alındı."},
+            status=status.HTTP_200_OK,
+        )
 
 # 3. Rol Test Endpoint'leri (RBAC doğrulaması için)
 class AdminOnlyView(APIView):

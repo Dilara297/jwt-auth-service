@@ -107,8 +107,56 @@ def test_logout_blacklists_refresh_token(api_client, create_user):
     # Logout isteği at (Header'a access token koyarak)
     api_client.credentials(HTTP_AUTHORIZATION=f'Bearer {access_token}')
     logout_res = api_client.post(reverse('auth_logout'), {'refresh': refresh_token}, format='json')
-    assert logout_res.status_code == status.HTTP_205_RESET_CONTENT
+    assert logout_res.status_code == status.HTTP_200_OK
 
     # Kara listeye alınan refresh token ile tekrar yeni token almayı dene -> 401 Unauthorized bekleriz
     refresh_res = api_client.post(reverse('token_refresh'), {'refresh': refresh_token}, format='json')
     assert refresh_res.status_code == status.HTTP_401_UNAUTHORIZED
+    
+    
+@pytest.mark.django_db
+def test_logout_with_invalid_refresh_token_returns_400(api_client, create_user):
+    """Geçersiz refresh token ile logout isteği 500 yerine 400 dönmeli."""
+    user = create_user(email='badlogout@example.com')
+    api_client.force_authenticate(user=user)
+
+    response = api_client.post(
+        reverse('auth_logout'),
+        {'refresh': 'gecersiz-bozuk-bir-token'},
+        format='json'
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert 'refresh' in response.data
+
+
+@pytest.mark.django_db
+def test_token_rotation_blacklists_old_refresh_token(api_client, create_user):
+    """Token yenilendiğinde yeni refresh token dönmeli ve eski token kara listeye alınmalı."""
+    create_user(email='rotate@example.com', password='Password123!')
+
+    # 1. Giriş yap ve ilk refresh token'ı al
+    login_res = api_client.post(reverse('token_obtain_pair'), {
+        'email': 'rotate@example.com',
+        'password': 'Password123!'
+    }, format='json')
+    old_refresh = login_res.data['refresh']
+
+    # 2. Yenileme isteği at -> yeni access ve yeni refresh dönmeli
+    rotate_res = api_client.post(
+        reverse('token_refresh'),
+        {'refresh': old_refresh},
+        format='json'
+    )
+    assert rotate_res.status_code == status.HTTP_200_OK
+    assert 'access' in rotate_res.data
+    assert 'refresh' in rotate_res.data
+    assert rotate_res.data['refresh'] != old_refresh
+
+    # 3. Eski refresh token'ı tekrar kullanmayı dene -> 401 dönmeli
+    reuse_res = api_client.post(
+        reverse('token_refresh'),
+        {'refresh': old_refresh},
+        format='json'
+    )
+    assert reuse_res.status_code == status.HTTP_401_UNAUTHORIZED

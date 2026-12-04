@@ -2,6 +2,7 @@ from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.exceptions import TokenError
 
 User = get_user_model()
 
@@ -32,15 +33,12 @@ class RegisterSerializer(serializers.ModelSerializer):
 class LogoutSerializer(serializers.Serializer):
     refresh = serializers.CharField()
 
-    def validate(self, attrs):
-        self.token = attrs['refresh']
-        return attrs
+    def validate_refresh(self, value):
+        try:
+            self.token = RefreshToken(value)
+        except TokenError:
+            raise serializers.ValidationError("Geçersiz veya süresi dolmuş token.")
+        return value
 
     def save(self, **kwargs):
-        # Kullanıcının gönderdiği refresh token'ı kara listeye (Blacklist) alır.
-        # Böylece token süresi dolmamış olsa bile bir daha kullanılamaz.
-        try:
-            token = RefreshToken(self.token)
-            token.blacklist()
-        except Exception:
-            self.fail('bad_token')
+        self.token.blacklist()
